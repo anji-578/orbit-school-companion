@@ -5,6 +5,7 @@ import { LoginPage } from '../features/auth/LoginPage'
 import { AppShell } from '../AppShell'
 import { isSupabaseConfigured } from '../lib/supabaseConfig'
 import { OrbitLogo } from '../components/brand/OrbitLogo'
+import { ensureHardwareBackListening, registerHardwareBackHandler } from '@/app/nav/hardware-back'
 
 /** Routes: Landing (4 profiles) → Login → Authenticated shell */
 export function AuthGate() {
@@ -13,6 +14,8 @@ export function AuthGate() {
   const passwordRecovery = useAuthStore((s) => s.passwordRecovery)
   const bootstrapped = useAuthStore((s) => s.bootstrapped)
   const bootstrap = useAuthStore((s) => s.bootstrap)
+  const setPendingRole = useAuthStore((s) => s.setPendingRole)
+  const clearPasswordRecovery = useAuthStore((s) => s.clearPasswordRecovery)
   const [ready, setReady] = useState(bootstrapped)
 
   useEffect(() => {
@@ -25,6 +28,23 @@ export function AuthGate() {
       alive = false
     }
   }, [bootstrap])
+
+  // Register early so Android back is owned by JS before the student shell lazy-loads.
+  useEffect(() => {
+    void ensureHardwareBackListening()
+    return registerHardwareBackHandler(() => {
+      if (session && !passwordRecovery) return 'pass'
+      if (passwordRecovery) {
+        clearPasswordRecovery()
+        return 'handled'
+      }
+      if (pendingRole) {
+        setPendingRole(null)
+        return 'handled'
+      }
+      return 'root'
+    })
+  }, [session, pendingRole, passwordRecovery, setPendingRole, clearPasswordRecovery])
 
   if (!ready) {
     return (

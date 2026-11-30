@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef } from 'react'
 import { Header } from './components/layout/Header'
 import { MobileSimulator } from './components/layout/MobileSimulator'
 import { Sidebar, getRoleMeta } from './components/layout/Sidebar'
@@ -8,13 +8,12 @@ import { useAuthStore } from './auth/authStore'
 import { useOrbitStore } from './store/orbitStore'
 import { childClassLabel } from './lib/linkedStudent'
 import { loadDemoFixturesIfEnabled } from '@/dev/loadDemoFixtures'
+import { registerHardwareBackHandler } from '@/app/nav/hardware-back'
 
 const StudentApp = lazy(() =>
   import('./features/student-app/StudentApp').then((m) => ({ default: m.StudentApp })),
 )
-const MainContent = lazy(() =>
-  import('./features/MainContent').then((m) => ({ default: m.MainContent })),
-)
+const MainContent = lazy(() => import('./features/MainContent').then((m) => ({ default: m.MainContent })))
 
 function ShellFallback() {
   return (
@@ -79,6 +78,50 @@ export function AppShell() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [notifOpen, setNotifOpen, isStudent])
+
+  const activeTab = useOrbitStore((s) => s.activeTab)
+  const setActiveTab = useOrbitStore((s) => s.setActiveTab)
+  const setMobileMenuOpen = useOrbitStore((s) => s.setMobileMenuOpen)
+  const mobileMenuOpen = useOrbitStore((s) => s.mobileMenuOpen)
+  const tabHistoryRef = useRef<string[]>([])
+  const lastTabRef = useRef(activeTab)
+
+  useEffect(() => {
+    if (isStudent) return
+    if (lastTabRef.current === activeTab) return
+    const leaving = lastTabRef.current
+    lastTabRef.current = activeTab
+    if (activeTab === 'dashboard') {
+      tabHistoryRef.current = []
+      return
+    }
+    if (leaving) {
+      tabHistoryRef.current.push(leaving)
+      if (tabHistoryRef.current.length > 20) {
+        tabHistoryRef.current = tabHistoryRef.current.slice(-20)
+      }
+    }
+  }, [activeTab, isStudent])
+
+  useEffect(() => {
+    if (isStudent) return
+    return registerHardwareBackHandler(() => {
+      if (notifOpen) {
+        setNotifOpen(false)
+        return 'handled'
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false)
+        return 'handled'
+      }
+      if (activeTab !== 'dashboard') {
+        const previous = tabHistoryRef.current.pop()
+        setActiveTab(previous && previous !== activeTab ? previous : 'dashboard')
+        return 'handled'
+      }
+      return 'root'
+    })
+  }, [isStudent, notifOpen, mobileMenuOpen, activeTab, setNotifOpen, setMobileMenuOpen, setActiveTab])
 
   const displayName = session?.displayName ?? 'Orbit User'
   const linkedClassLabel =

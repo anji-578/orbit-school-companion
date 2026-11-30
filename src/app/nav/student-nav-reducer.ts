@@ -90,7 +90,7 @@ export function studentNavReducer(state: NavState, action: NavAction): NavState 
   }
 }
 
-/** Hardware back: close sheet/dialog → pop → Home tab → consume (exit left to OS). */
+/** Hardware back: close sheet/dialog → pop → Home tab → root (OS backgrounds app). */
 export function handleHardwareBack(state: NavState): { state: NavState; exitApp: boolean } {
   if (state.logoutConfirmOpen) {
     return { state: studentNavReducer(state, { type: 'closeLogoutConfirm' }), exitApp: false }

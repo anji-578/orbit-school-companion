@@ -8,6 +8,7 @@ import {
   studentNavReducer,
   type NavState,
 } from '@/app/nav/student-nav-reducer'
+import { registerHardwareBackHandler } from '@/app/nav/hardware-back'
 import { resolveOrbitDeepLink } from '@/app/nav/deep-link'
 import { logger } from '@/services/logger'
 
@@ -75,42 +76,70 @@ export function StudentNavProvider({ children }: { children: ReactNode }) {
     persistNav(state)
   }, [state])
 
+  // Keep WebView history depth aligned so OS back never finishes the activity early.
   useEffect(() => {
-    const handles: Array<{ remove: () => Promise<void> }> = []
+    const depth =
+      Math.max(0, state.stack.length - 1) +
+      (state.tab !== 'home' ? 1 : 0) +
+      (state.askOrbitOpen ? 1 : 0) +
+      (state.logoutConfirmOpen ? 1 : 0)
+    try {
+      const current = (window.history.state as { orbitDepth?: number } | null)?.orbitDepth ?? 0
+      if (depth > current) {
+        window.history.pushState({ orbitDepth: depth }, '')
+      } else if (depth < current) {
+        window.history.replaceState({ orbitDepth: depth }, '')
+      } else if (current === 0 && depth === 0) {
+        window.history.replaceState({ orbitDepth: 0 }, '')
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [state.stack.length, state.tab, state.askOrbitOpen, state.logoutConfirmOpen])
+
+  useEffect(() => {
+    const unregister = registerHardwareBackHandler(() => {
+      const result = handleHardwareBack(stateRef.current)
+      if (result.exitApp) return 'root'
+      dispatch({ type: 'restore', state: result.state })
+      return 'handled'
+    })
+
+    const onPopState = () => {
+      const result = handleHardwareBack(stateRef.current)
+      if (!result.exitApp) dispatch({ type: 'restore', state: result.state })
+    }
+    window.addEventListener('popstate', onPopState)
+
+    let urlHandle: { remove: () => Promise<void> } | undefined
+    let cancelled = false
     void (async () => {
       try {
         const { App } = await import('@capacitor/app')
-        handles.push(
-          await App.addListener('backButton', ({ canGoBack }) => {
-            const result = handleHardwareBack(stateRef.current)
-            if (result.exitApp) {
-              if (!canGoBack) void App.exitApp()
-              return
-            }
-            dispatch({ type: 'restore', state: result.state })
-          }),
-        )
-        handles.push(
-          await App.addListener('appUrlOpen', ({ url }) => {
-            const link = resolveOrbitDeepLink(url)
-            if (!link.ok) {
-              dispatch({ type: 'push', dest: 'alerts', title: 'Notifications' })
-              return
-            }
-            dispatch({
-              type: 'push',
-              dest: link.dest,
-              params: link.params,
-              title: link.title,
-            })
-          }),
-        )
+        if (cancelled) return
+        urlHandle = await App.addListener('appUrlOpen', ({ url }) => {
+          const link = resolveOrbitDeepLink(url)
+          if (!link.ok) {
+            dispatch({ type: 'push', dest: 'alerts', title: 'Notifications' })
+            return
+          }
+          dispatch({
+            type: 'push',
+            dest: link.dest,
+            params: link.params,
+            title: link.title,
+          })
+        })
       } catch {
         /* web */
       }
     })()
+
     return () => {
-      for (const h of handles) void h.remove()
+      cancelled = true
+      unregister()
+      window.removeEventListener('popstate', onPopState)
+      void urlHandle?.remove()
     }
   }, [])
 
