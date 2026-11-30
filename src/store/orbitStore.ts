@@ -32,6 +32,7 @@ import {
   fetchSchoolPolicy,
   readTeacherActiveClass,
   resolveClassLabel,
+  resolveSchoolId,
   writeTeacherActiveClass,
 } from '../lib/schoolPolicy'
 import { fetchTeacherClasses } from '../lib/teacherClassesApi'
@@ -698,13 +699,14 @@ export const useOrbitStore = create<OrbitState>()(
         const sessionEmail = cachedUser?.email ?? ''
         const emailLower = sessionEmail.toLowerCase()
         const role = get().role
-        const maybeClaimDemo =
-          emailLower.endsWith('@orbit.app') && !emailLower.endsWith('@pilot100.orbit.app')
-            ? claimDemoLinks()
-            : Promise.resolve()
+
+        const isDemoOrbit = emailLower.endsWith('@orbit.app') && !emailLower.endsWith('@pilot100.orbit.app')
+        // Demo only: claim creates parent/student links. Never block real school accounts.
+        const claimPromise = isDemoOrbit ? claimDemoLinks() : Promise.resolve()
+        void resolveSchoolId()
 
         await Promise.all([
-          maybeClaimDemo,
+          claimPromise,
           fetchSchoolPolicy(),
           role === 'teacher' ? get().loadTeacherClasses() : Promise.resolve(),
         ])
@@ -715,6 +717,15 @@ export const useOrbitStore = create<OrbitState>()(
         ])
         const linkedStudent =
           pickActiveStudent(linkedStudents) ?? (await fetchLinkedStudent(sessionEmail, role))
+
+        // Paint linked identity before the heavy fan-out.
+        set({
+          usingCloudData: cloud,
+          classLinked,
+          linkedStudent,
+          linkedStudents,
+        })
+
         const timetableClass = resolveClassLabel({
           linkedClassName: linkedStudent?.className,
           linkedSection: linkedStudent?.section,
@@ -844,8 +855,9 @@ export const useOrbitStore = create<OrbitState>()(
         })
         const sid = get().linkedStudent?.id
         if (sid) {
-          const xp = await fetchXpProjection(sid)
-          if (xp) get().setGamificationProjection(xp.totalXp, xp.unlockedBadges)
+          void fetchXpProjection(sid).then((xp) => {
+            if (xp) get().setGamificationProjection(xp.totalXp, xp.unlockedBadges)
+          })
         }
       },
 
@@ -855,77 +867,90 @@ export const useOrbitStore = create<OrbitState>()(
         const cachedUser = await getCachedAuthUser()
         const sessionEmail = cachedUser?.email ?? ''
         const emailLower = sessionEmail.toLowerCase()
-        const maybeClaimDemo =
-          emailLower.endsWith('@orbit.app') && !emailLower.endsWith('@pilot100.orbit.app')
-            ? claimDemoLinks()
-            : Promise.resolve()
 
-        const [, linkedStudents] = await Promise.all([
-          Promise.all([maybeClaimDemo, fetchSchoolPolicy()]),
-          fetchLinkedStudents(sessionEmail, 'student'),
-        ])
-        const linkedStudent =
-          pickActiveStudent(linkedStudents) ??
-          linkedStudents[0] ??
-          (await fetchLinkedStudent(sessionEmail, 'student'))
-        // Derive link status from students query — skip a duplicate resolveClassLinked round-trip.
+        // Demo accounts need claim before the students row exists; real school users skip it.
+        const isDemoOrbit = emailLower.endsWith('@orbit.app') && !emailLower.endsWith('@pilot100.orbit.app')
+        if (isDemoOrbit) {
+          await claimDemoLinks()
+        }
+        void fetchSchoolPolicy()
+        void resolveSchoolId()
+
+        const linkedStudents = await fetchLinkedStudents(sessionEmail, 'student')
+        const linkedStudent = pickActiveStudent(linkedStudents) ?? linkedStudents[0] ?? null
         const classLinked = Boolean(linkedStudent) || isPilotDemoEmail(sessionEmail)
         const timetableClass = resolveClassLabel({
           linkedClassName: linkedStudent?.className,
           linkedSection: linkedStudent?.section,
           ignoreTeacherFocus: true,
         })
+        const linkedClass =
+          linkedStudent?.className && linkedStudent.section
+            ? `${linkedStudent.className}-${linkedStudent.section}`
+            : linkedStudent?.className || ''
+
+        // Phase 1 — identity: paint name / class immediately.
+        set((s) => ({
+          usingCloudData: cloud,
+          showingSampleData: !cloud,
+          classLinked,
+          linkedStudent,
+          linkedStudents,
+          studentProfile: linkedStudent
+            ? {
+                ...s.studentProfile,
+                name: linkedStudent.displayName,
+                grade: linkedClass || s.studentProfile.grade,
+              }
+            : s.studentProfile,
+        }))
+
         const studentId = linkedStudent?.id
-        const [ops, attendanceRecords, remoteSyllabus, timetableByDay, , xp] = await Promise.all([
+
+        // Phase 2 — Home-critical widgets only (homework, attendance, timetable).
+        const [ops, attendanceRecords, timetableByDay] = await Promise.all([
           loadStudentHomeSnapshot(studentId, timetableClass),
           fetchAttendanceHistory(20, studentId),
-          fetchSyllabusState(),
           fetchTimetableByDay(timetableClass),
+        ])
+
+        const tasks = withSample(ops.tasks, initialTasks)
+        const broadcasts = withSample(ops.broadcasts, initialBroadcasts)
+        const calendarEvents = withSample(ops.calendarEvents, initialCalendar)
+        const nextAttendance = withSample(attendanceRecords, initialAttendance)
+        const nextTimetable = timetableHasSlots(timetableByDay)
+          ? timetableByDay
+          : cloud
+            ? timetableByDay
+            : getLocalTimetable()
+
+        set((s) => ({
+          tasks,
+          broadcasts,
+          calendarEvents,
+          attendanceRecords: nextAttendance,
+          timetableByDay: nextTimetable ?? s.timetableByDay,
+          studyScore: computeStudyScore(attendancePercent(nextAttendance), homeworkPercent(tasks)),
+        }))
+
+        // Phase 3 — deferred: syllabus / notifications / XP (do not block Home).
+        void Promise.all([
+          fetchSyllabusState(),
           get().refreshNotifications(),
           studentId ? fetchXpProjection(studentId) : Promise.resolve(null),
-        ])
-        set((s) => {
-          const tasks = withSample(ops.tasks, initialTasks)
-          const broadcasts = withSample(ops.broadcasts, initialBroadcasts)
-          const calendarEvents = withSample(ops.calendarEvents, initialCalendar)
-          const nextAttendance = withSample(attendanceRecords, initialAttendance)
-          const nextTimetable = timetableHasSlots(timetableByDay)
-            ? timetableByDay
-            : cloud
-              ? timetableByDay
-              : getLocalTimetable()
-          const curriculumBase = cloud ? [] : s.curriculum.length ? s.curriculum : []
-          const linkedClass =
-            linkedStudent?.className && linkedStudent.section
-              ? `${linkedStudent.className}-${linkedStudent.section}`
-              : linkedStudent?.className || ''
-          return {
-            usingCloudData: cloud,
-            showingSampleData: !cloud,
-            classLinked,
-            linkedStudent,
-            linkedStudents,
-            tasks,
-            broadcasts,
-            calendarEvents,
-            attendanceRecords: nextAttendance,
-            curriculum: withSyllabusLearningLinks(mergeCurriculum(remoteSyllabus, curriculumBase)),
-            timetableByDay: nextTimetable ?? s.timetableByDay,
-            studyScore: computeStudyScore(attendancePercent(nextAttendance), homeworkPercent(tasks)),
-            studentProfile: linkedStudent
-              ? {
-                  ...s.studentProfile,
-                  name: linkedStudent.displayName,
-                  grade: linkedClass || s.studentProfile.grade,
-                }
-              : s.studentProfile,
-            ...(xp
-              ? {
-                  totalXp: xp.totalXp,
-                  unlockedBadges: xp.unlockedBadges,
-                }
-              : {}),
-          }
+        ]).then(([remoteSyllabus, , xp]) => {
+          set((s) => {
+            const curriculumBase = cloud ? [] : s.curriculum.length ? s.curriculum : []
+            return {
+              curriculum: withSyllabusLearningLinks(mergeCurriculum(remoteSyllabus, curriculumBase)),
+              ...(xp
+                ? {
+                    totalXp: xp.totalXp,
+                    unlockedBadges: xp.unlockedBadges,
+                  }
+                : {}),
+            }
+          })
         })
       },
 
@@ -1535,7 +1560,7 @@ export const useOrbitStore = create<OrbitState>()(
         }
         return state
       },
-      // Phase 3/4: persist UI/prefs only — never server-derived XP/collections.
+      // Persist UI/prefs + last display name/grade so Home isn't blank before hydrate.
       partialize: (s) => ({
         lang: s.lang,
         theme: s.theme,
@@ -1544,6 +1569,8 @@ export const useOrbitStore = create<OrbitState>()(
         privacyProfile: s.privacyProfile,
         studentProfile: {
           ...initialStudentProfile,
+          name: s.studentProfile.name,
+          grade: s.studentProfile.grade,
           interests: s.studentProfile.interests,
           statement: s.studentProfile.statement,
         },

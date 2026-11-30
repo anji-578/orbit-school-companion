@@ -110,12 +110,19 @@ export async function fetchHomeworkTasks(
     }
   }
 
-  const { data } = await supabase
-    .from('homework_tasks')
-    .select('id, subject, task, due_label, xp, difficulty, completed, class_name')
-    .order('created_at', { ascending: false })
-    .limit(80)
+  // Tasks + completions in parallel — sequential round-trips cost seconds on mobile.
+  const [tasksRes, completionsRes] = await Promise.all([
+    supabase
+      .from('homework_tasks')
+      .select('id, subject, task, due_label, xp, difficulty, completed, class_name')
+      .order('created_at', { ascending: false })
+      .limit(80),
+    studentId
+      ? supabase.from('homework_completions').select('homework_id, completed').eq('student_id', studentId)
+      : Promise.resolve({ data: [] as { homework_id: number; completed: boolean }[] | null }),
+  ])
 
+  const data = tasksRes.data
   if (!data?.length) return []
 
   const scoped = data
@@ -126,16 +133,10 @@ export async function fetchHomeworkTasks(
     })
     .slice(0, 40)
 
-  let completionMap = new Map<number, boolean>()
-  if (studentId) {
-    const { data: completions } = await supabase
-      .from('homework_completions')
-      .select('homework_id, completed')
-      .eq('student_id', studentId)
-    if (completions?.length) {
-      completionMap = new Map(completions.map((row) => [Number(row.homework_id), Boolean(row.completed)]))
-    }
-  }
+  const completions = completionsRes.data
+  const completionMap = new Map<number, boolean>(
+    (completions ?? []).map((row) => [Number(row.homework_id), Boolean(row.completed)]),
+  )
 
   return scoped.map((row) => {
     const id = Number(row.id)

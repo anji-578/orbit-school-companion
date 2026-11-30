@@ -4,7 +4,14 @@ import type { Role } from '../types'
 import { isSupabaseConfigured } from '../lib/supabaseConfig'
 import { findDemoUser } from './demoUsers'
 import { createLocalAccount, findLocalAccount } from './localAccounts'
-import { restoreSupabaseSession, supabaseLogin, supabaseLogout, supabaseRequestPasswordReset, supabaseSignUp, supabaseUpdatePassword } from './supabaseAuth'
+import {
+  restoreSupabaseSession,
+  supabaseLogin,
+  supabaseLogout,
+  supabaseRequestPasswordReset,
+  supabaseSignUp,
+  supabaseUpdatePassword,
+} from './supabaseAuth'
 import { getSupabase } from '../lib/supabase'
 
 /** Local/demo sessions are for development only — never in production builds. */
@@ -75,6 +82,11 @@ export const useAuthStore = create<AuthState>()(
         if (!allowLocalDemoAuth() && get().session?.provider === 'local-demo') {
           set({ session: null })
         }
+        // Unlock shell immediately when a session is already persisted — refresh in background.
+        const hadPersistedSession = Boolean(get().session)
+        if (hadPersistedSession) {
+          set({ bootstrapped: true })
+        }
         if (isSupabaseConfigured()) {
           const supabase = getSupabase()
           supabase?.auth.onAuthStateChange((event) => {
@@ -82,6 +94,8 @@ export const useAuthStore = create<AuthState>()(
               set({ passwordRecovery: true, pendingRole: get().pendingRole ?? 'student' })
             }
           })
+          // Warm school-id cache while profile restores (shared with hydrate).
+          void import('../lib/schoolPolicy').then((m) => void m.resolveSchoolId())
           const profile = await restoreSupabaseSession()
           if (profile) {
             set({
@@ -95,14 +109,18 @@ export const useAuthStore = create<AuthState>()(
               },
               pendingRole: null,
               authError: null,
+              bootstrapped: true,
             })
           } else if (get().session?.provider === 'supabase') {
-            set({ session: null })
+            set({ session: null, bootstrapped: true })
+          } else {
+            set({ bootstrapped: true })
           }
         } else if (!allowLocalDemoAuth()) {
-          set({ session: null })
+          set({ session: null, bootstrapped: true })
+        } else {
+          set({ bootstrapped: true })
         }
-        set({ bootstrapped: true })
       },
 
       requestPasswordReset: async (email) => {

@@ -1,5 +1,6 @@
 import type { Role } from '../types'
 import { DEMO_USERS, findDemoUser } from './demoUsers'
+import { clearCachedAuthUser } from '../lib/authSession'
 import { clearSchoolIdCache } from '../lib/schoolPolicy'
 import { getSupabase } from '../lib/supabase'
 
@@ -286,6 +287,7 @@ export async function supabaseLogin(
 
 export async function supabaseLogout(): Promise<void> {
   clearSchoolIdCache()
+  clearCachedAuthUser()
   const supabase = getSupabase()
   if (!supabase) return
   await supabase.auth.signOut()

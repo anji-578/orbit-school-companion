@@ -44,6 +44,7 @@ export function HomeToday() {
   const { push, openAskOrbit } = useStudentNav()
   const session = useAuthStore((s) => s.session)
   const linkedStudent = useOrbitStore((s) => s.linkedStudent)
+  const studentProfile = useOrbitStore((s) => s.studentProfile)
   const classLinked = useOrbitStore((s) => s.classLinked)
   const timetableByDay = useOrbitStore((s) => s.timetableByDay)
   const tasks = useOrbitStore((s) => s.tasks)
@@ -52,7 +53,10 @@ export function HomeToday() {
   const startTask = useOrbitStore((s) => s.startTask)
   const triggerToast = useOrbitStore((s) => s.triggerToast)
 
-  const name = childDisplayName(linkedStudent, session?.displayName || 'Student').split(' ')[0]
+  const name = childDisplayName(
+    linkedStudent,
+    studentProfile.name || session?.displayName || 'Student',
+  ).split(' ')[0]
   const streak = presentStreak(attendanceRecords)
   const timeline = useMemo(() => deriveTodayTimeline(timetableByDay[currentDayCode()]), [timetableByDay])
   const nextLive = timeline.find((item) => item.status !== 'Completed')

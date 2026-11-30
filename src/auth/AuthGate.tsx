@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useAuthStore } from './authStore'
 import { LandingPage } from '../features/auth/LandingPage'
 import { LoginPage } from '../features/auth/LoginPage'
@@ -16,17 +16,18 @@ export function AuthGate() {
   const bootstrap = useAuthStore((s) => s.bootstrap)
   const setPendingRole = useAuthStore((s) => s.setPendingRole)
   const clearPasswordRecovery = useAuthStore((s) => s.clearPasswordRecovery)
-  const [ready, setReady] = useState(bootstrapped)
 
   useEffect(() => {
-    let alive = true
-    ;(async () => {
-      await bootstrap()
-      if (alive) setReady(true)
-    })()
-    return () => {
-      alive = false
+    const run = () => {
+      void bootstrap()
     }
+    // Wait for persisted session to rehydrate so bootstrap can unlock the shell immediately.
+    const persistApi = useAuthStore.persist
+    if (persistApi.hasHydrated()) {
+      run()
+      return
+    }
+    return persistApi.onFinishHydration(run)
   }, [bootstrap])
 
   // Register early so Android back is owned by JS before the student shell lazy-loads.
@@ -46,7 +47,7 @@ export function AuthGate() {
     })
   }, [session, pendingRole, passwordRecovery, setPendingRole, clearPasswordRecovery])
 
-  if (!ready) {
+  if (!bootstrapped) {
     return (
       <div className="orbit-root min-h-dvh w-full flex flex-col items-center justify-center gap-4 px-6">
         <OrbitLogo variant="hero" />
