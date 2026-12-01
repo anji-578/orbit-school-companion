@@ -2,6 +2,7 @@ import type { Role } from '../types'
 import { DEMO_USERS, findDemoUser } from './demoUsers'
 import { clearCachedAuthUser } from '../lib/authSession'
 import { clearSchoolIdCache } from '../lib/schoolPolicy'
+import { clearStudentHomeCache } from '../lib/studentHomeCache'
 import { getSupabase } from '../lib/supabase'
 
 export interface OrbitProfile {
@@ -288,6 +289,7 @@ export async function supabaseLogin(
 export async function supabaseLogout(): Promise<void> {
   clearSchoolIdCache()
   clearCachedAuthUser()
+  clearStudentHomeCache()
   const supabase = getSupabase()
   if (!supabase) return
   await supabase.auth.signOut()

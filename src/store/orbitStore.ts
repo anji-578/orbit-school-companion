@@ -63,9 +63,15 @@ import { isSupabaseConfigured } from '../lib/supabase'
 import { demoFixturesEnabled } from '@/shared/config/env'
 import { demoLocalAward, fetchXpProjection, recordAndAwardXp } from '@/services/xp/award'
 import type { XpEventType } from '@/domain/xp/rules'
-import { loadSchoolOpsSnapshot, loadStudentHomeSnapshot } from '../lib/schoolOpsApi'
+import {
+  fetchBroadcasts,
+  fetchCalendarEvents,
+  fetchHomeworkTasks,
+  loadSchoolOpsSnapshot,
+} from '../lib/schoolOpsApi'
 import { getCachedAuthUser } from '../lib/authSession'
 import { claimDemoLinks, fetchAttendanceHistory, fetchRosterWithTodayAttendance } from '../lib/attendanceApi'
+import { readStudentHomeCache, writeStudentHomeCache } from '../lib/studentHomeCache'
 import { startAttendanceQueueSync } from '../lib/attendanceQueue'
 import { fetchStudentGrades, saveStudentGrades } from '../lib/gradesApi'
 import {
@@ -867,11 +873,40 @@ export const useOrbitStore = create<OrbitState>()(
         const cachedUser = await getCachedAuthUser()
         const sessionEmail = cachedUser?.email ?? ''
         const emailLower = sessionEmail.toLowerCase()
+        const userId = cachedUser?.id ?? ''
 
-        // Demo accounts need claim before the students row exists; real school users skip it.
+        // Stale-while-revalidate: paint last successful Home immediately, then refresh.
+        const homeCache = readStudentHomeCache(userId)
+        if (homeCache) {
+          set((s) => ({
+            usingCloudData: cloud,
+            showingSampleData: !cloud,
+            classLinked: homeCache.classLinked,
+            linkedStudent: homeCache.linkedStudent,
+            linkedStudents: homeCache.linkedStudents,
+            tasks: homeCache.tasks,
+            broadcasts: homeCache.broadcasts,
+            calendarEvents: homeCache.calendarEvents,
+            attendanceRecords: homeCache.attendanceRecords,
+            timetableByDay: homeCache.timetableByDay,
+            studyScore: homeCache.studyScore,
+            studentProfile: {
+              ...s.studentProfile,
+              name: homeCache.studentName || s.studentProfile.name,
+              grade: homeCache.studentGrade || s.studentProfile.grade,
+            },
+            ...(homeCache.totalXp != null
+              ? { totalXp: homeCache.totalXp, unlockedBadges: homeCache.unlockedBadges ?? s.unlockedBadges }
+              : {}),
+          }))
+        }
+
+        // Demo claim only when we have no cached/linked student yet — never block warm opens.
         const isDemoOrbit = emailLower.endsWith('@orbit.app') && !emailLower.endsWith('@pilot100.orbit.app')
-        if (isDemoOrbit) {
+        if (isDemoOrbit && !homeCache?.linkedStudent) {
           await claimDemoLinks()
+        } else if (isDemoOrbit) {
+          void claimDemoLinks()
         }
         void fetchSchoolPolicy()
         void resolveSchoolId()
@@ -889,59 +924,87 @@ export const useOrbitStore = create<OrbitState>()(
             ? `${linkedStudent.className}-${linkedStudent.section}`
             : linkedStudent?.className || ''
 
-        // Phase 1 — identity: paint name / class immediately.
-        set((s) => ({
-          usingCloudData: cloud,
-          showingSampleData: !cloud,
-          classLinked,
-          linkedStudent,
-          linkedStudents,
-          studentProfile: linkedStudent
-            ? {
-                ...s.studentProfile,
-                name: linkedStudent.displayName,
-                grade: linkedClass || s.studentProfile.grade,
-              }
-            : s.studentProfile,
-        }))
+        // Phase 1 — identity (skip if cache already painted the same student).
+        if (!homeCache?.linkedStudent || homeCache.linkedStudent.id !== linkedStudent?.id) {
+          set((s) => ({
+            usingCloudData: cloud,
+            showingSampleData: !cloud,
+            classLinked,
+            linkedStudent,
+            linkedStudents,
+            studentProfile: linkedStudent
+              ? {
+                  ...s.studentProfile,
+                  name: linkedStudent.displayName,
+                  grade: linkedClass || s.studentProfile.grade,
+                }
+              : s.studentProfile,
+          }))
+        }
 
         const studentId = linkedStudent?.id
 
-        // Phase 2 — Home-critical widgets only (homework, attendance, timetable).
-        const [ops, attendanceRecords, timetableByDay] = await Promise.all([
-          loadStudentHomeSnapshot(studentId, timetableClass),
+        // Phase 2 — only widgets that drive Home (homework / attendance / timetable).
+        const [remoteTasks, attendanceRecords, timetableByDay] = await Promise.all([
+          fetchHomeworkTasks(studentId, timetableClass),
           fetchAttendanceHistory(20, studentId),
           fetchTimetableByDay(timetableClass),
         ])
 
-        const tasks = withSample(ops.tasks, initialTasks)
-        const broadcasts = withSample(ops.broadcasts, initialBroadcasts)
-        const calendarEvents = withSample(ops.calendarEvents, initialCalendar)
+        const tasks = withSample(remoteTasks, initialTasks)
         const nextAttendance = withSample(attendanceRecords, initialAttendance)
         const nextTimetable = timetableHasSlots(timetableByDay)
           ? timetableByDay
           : cloud
             ? timetableByDay
             : getLocalTimetable()
+        const studyScore = computeStudyScore(attendancePercent(nextAttendance), homeworkPercent(tasks))
+        const resolvedTimetable = nextTimetable ?? get().timetableByDay
 
-        set((s) => ({
+        set({
           tasks,
-          broadcasts,
-          calendarEvents,
           attendanceRecords: nextAttendance,
-          timetableByDay: nextTimetable ?? s.timetableByDay,
-          studyScore: computeStudyScore(attendancePercent(nextAttendance), homeworkPercent(tasks)),
-        }))
+          timetableByDay: resolvedTimetable,
+          studyScore,
+          classLinked,
+          linkedStudent,
+          linkedStudents,
+        })
 
-        // Phase 3 — deferred: syllabus / notifications / XP (do not block Home).
+        if (userId) {
+          writeStudentHomeCache({
+            userId,
+            linkedStudent,
+            linkedStudents,
+            classLinked,
+            tasks,
+            broadcasts: get().broadcasts,
+            calendarEvents: get().calendarEvents,
+            attendanceRecords: nextAttendance,
+            timetableByDay: resolvedTimetable,
+            studyScore,
+            studentName: linkedStudent?.displayName || get().studentProfile.name,
+            studentGrade: linkedClass || get().studentProfile.grade,
+            totalXp: get().totalXp,
+            unlockedBadges: get().unlockedBadges,
+          })
+        }
+
+        // Phase 3 — deferred: announcements / syllabus / notifications / XP.
         void Promise.all([
+          fetchBroadcasts(),
+          fetchCalendarEvents(),
           fetchSyllabusState(),
           get().refreshNotifications(),
           studentId ? fetchXpProjection(studentId) : Promise.resolve(null),
-        ]).then(([remoteSyllabus, , xp]) => {
+        ]).then(([remoteBroadcasts, remoteCalendar, remoteSyllabus, , xp]) => {
+          const broadcasts = withSample(remoteBroadcasts, initialBroadcasts)
+          const calendarEvents = withSample(remoteCalendar, initialCalendar)
           set((s) => {
             const curriculumBase = cloud ? [] : s.curriculum.length ? s.curriculum : []
             return {
+              broadcasts,
+              calendarEvents,
               curriculum: withSyllabusLearningLinks(mergeCurriculum(remoteSyllabus, curriculumBase)),
               ...(xp
                 ? {
@@ -951,6 +1014,18 @@ export const useOrbitStore = create<OrbitState>()(
                 : {}),
             }
           })
+          if (userId) {
+            const prev = readStudentHomeCache(userId)
+            if (prev) {
+              writeStudentHomeCache({
+                ...prev,
+                broadcasts,
+                calendarEvents,
+                totalXp: xp?.totalXp ?? prev.totalXp,
+                unlockedBadges: xp?.unlockedBadges ?? prev.unlockedBadges,
+              })
+            }
+          }
         })
       },
 
