@@ -1,7 +1,8 @@
 /** Prefer pinned IDs — aliases like gemini-flash-latest can 404 when Google retires the resolved model. */
 const CHEAP_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'] as const
 const STRONG_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash'] as const
-const VISION_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash'] as const
+/** Lite first — full flash often exceeds serverless timeouts on sheet photos. */
+const VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash'] as const
 
 export type AiLane = 'faq' | 'cheap' | 'strong' | 'vision'
 
