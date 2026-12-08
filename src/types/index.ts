@@ -8,6 +8,17 @@ export type PaymentSubmissionStatus = 'Pending' | 'Verified' | 'Rejected'
 export type ScanStep = 'select' | 'scanning' | 'evaluated' | 'analogy' | 'validated'
 export type ScanTarget = 'chemistry' | 'mathematics' | 'science' | 'english' | 'physics'
 
+/** Per-aspect quality from paper coach (0–100). */
+export type PaperAspectId =
+  'concept' | 'method' | 'terminology' | 'application' | 'presentation' | 'misconception'
+
+export interface PaperAspectScore {
+  id: PaperAspectId
+  label: string
+  score: number
+  evidence: string
+}
+
 export interface PaperCoachInsight {
   title: string
   subject: string
@@ -21,6 +32,8 @@ export interface PaperCoachInsight {
   checkQuestion: string
   checkOptions: string[]
   checkAnswerIndex: number
+  /** Six-aspect vector used to build the learning roadmap. */
+  aspects?: PaperAspectScore[]
   model?: string
   source: 'live' | 'offline'
 }

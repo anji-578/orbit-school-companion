@@ -1,4 +1,5 @@
 import { remediationTemplates } from '../data/demo'
+import { normalizeAspects, pilotScienceAspects } from '@/domain/paper-roadmap'
 import type { PaperCoachInsight, ScanTarget } from '../types'
 import { PAPER_COACH_GUARDRAILS } from './aiGuardrails'
 import { askOrbitAiVision } from './gemini'
@@ -23,8 +24,12 @@ const COACH_SYSTEM = [
   '  "nextSteps": string[],',
   '  "checkQuestion": string,',
   '  "checkOptions": string[],',
-  '  "checkAnswerIndex": number',
+  '  "checkAnswerIndex": number,',
+  '  "aspects": [',
+  '    { "id": "concept"|"method"|"terminology"|"application"|"presentation"|"misconception", "score": number, "evidence": string }',
+  '  ]',
   '}',
+  'aspects: include all 6 ids; score 0–100; evidence = short quote of what you saw on the sheet.',
   'workingWell / needsImprovement / nextSteps: 2–4 short bullets each.',
   'checkOptions: exactly 4 options. checkAnswerIndex is 0-based.',
   'confidence: 0–100 integer. Prefer under-confident over overconfident.',
@@ -48,6 +53,40 @@ const SUBJECT_FOCUS: Record<ScanTarget, string> = {
 
 function fallbackInsight(target: ScanTarget): PaperCoachInsight {
   const tpl = remediationTemplates[target]
+  const isSciencePilot = target === 'science' || target === 'chemistry'
+  if (isSciencePilot) {
+    return {
+      title: 'Science answer sheet · Photosynthesis',
+      subject: 'Science',
+      overallQuality: 'needs_work',
+      confidence: 72,
+      summary:
+        'The sheet shows an attempt, but the core idea treats soil as the plant’s food. Light and carbon dioxide are missing, and there is no clear equation or labeled diagram.',
+      workingWell: ['Attempt is present on the sheet', 'Mentions water as part of the process'],
+      needsImprovement: [
+        'Correct the myth that plants get food from soil',
+        'Include light + CO₂ and a word/chemical equation',
+        'Label the diagram (chloroplast / stomata)',
+      ],
+      flaggedWeakness: 'Plants get food from soil',
+      nextSteps: [
+        'Myth-bust card: where plant mass comes from',
+        'Write word + chemical equation with conditions',
+        'Re-scan a similar photosynthesis question in 2 weeks',
+      ],
+      checkQuestion: 'Where do plants mainly get the carbon they use to make food?',
+      checkOptions: [
+        'From soil minerals',
+        'From carbon dioxide in air',
+        'From fertilizer only',
+        'From moonlight',
+      ],
+      checkAnswerIndex: 1,
+      aspects: pilotScienceAspects(),
+      model: 'offline-pilot',
+      source: 'offline',
+    }
+  }
   return {
     title: tpl.title,
     subject: SUBJECT_LABEL[target],
@@ -65,6 +104,7 @@ function fallbackInsight(target: ScanTarget): PaperCoachInsight {
     checkQuestion: tpl.validationQuestion,
     checkOptions: [...tpl.options],
     checkAnswerIndex: tpl.correctIndex,
+    aspects: normalizeAspects(null, tpl.flaggedWeakness),
     model: tpl.modelEscalation,
     source: 'offline',
   }
@@ -72,7 +112,11 @@ function fallbackInsight(target: ScanTarget): PaperCoachInsight {
 
 function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null {
   try {
-    const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '')
+    const cleaned = raw
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```\s*$/i, '')
     const parsed = JSON.parse(cleaned) as Partial<PaperCoachInsight>
     if (!parsed || typeof parsed.summary !== 'string') return null
     const workingWell = Array.isArray(parsed.workingWell)
@@ -103,21 +147,27 @@ function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null
         ? parsed.checkAnswerIndex
         : 0
 
+    const flaggedWeakness =
+      typeof parsed.flaggedWeakness === 'string' && parsed.flaggedWeakness.trim()
+        ? parsed.flaggedWeakness.trim()
+        : needsImprovement[0]
+    const rawAspects = Array.isArray((parsed as { aspects?: unknown }).aspects)
+      ? (parsed as { aspects: Array<{ id?: string; score?: number; evidence?: string }> }).aspects
+      : null
+
     return {
-      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : `${SUBJECT_LABEL[target]} answer sheet`,
+      title:
+        typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title
+          : `${SUBJECT_LABEL[target]} answer sheet`,
       subject:
-        typeof parsed.subject === 'string' && parsed.subject.trim()
-          ? parsed.subject
-          : SUBJECT_LABEL[target],
+        typeof parsed.subject === 'string' && parsed.subject.trim() ? parsed.subject : SUBJECT_LABEL[target],
       overallQuality,
       confidence,
       summary: parsed.summary.trim(),
       workingWell,
       needsImprovement,
-      flaggedWeakness:
-        typeof parsed.flaggedWeakness === 'string' && parsed.flaggedWeakness.trim()
-          ? parsed.flaggedWeakness.trim()
-          : needsImprovement[0],
+      flaggedWeakness,
       nextSteps:
         nextSteps.length > 0
           ? nextSteps
@@ -128,6 +178,7 @@ function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null
           : remediationTemplates[target].validationQuestion,
       checkOptions: checkOptions.length >= 2 ? checkOptions : [...remediationTemplates[target].options],
       checkAnswerIndex,
+      aspects: normalizeAspects(rawAspects, flaggedWeakness),
       source: 'live',
     }
   } catch {
@@ -136,7 +187,9 @@ function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null
 }
 
 /** Compress image for vision API (edge body limits). */
-export async function fileToVisionPayload(file: File): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
+export async function fileToVisionPayload(
+  file: File,
+): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
   const previewUrl = URL.createObjectURL(file)
   const bitmap = await createImageBitmap(file)
   const maxSide = 1400

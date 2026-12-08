@@ -20,6 +20,8 @@ import { translate } from '../../i18n'
 import { askOrbitAi } from '@/services/ai/client'
 import { renderFormattedContent } from '../../lib/markdown'
 import { Panel, Card, Eyebrow } from '../../components/ui/primitives'
+import { PaperAspectMap } from './PaperAspectMap'
+import { PaperRoadmapCard } from './PaperRoadmapCard'
 import type { ScanTarget } from '../../types'
 
 const STEP_ORDER: Record<string, number> = {
@@ -57,6 +59,7 @@ export function ScannerPanel() {
   const remediationSource = useOrbitStore((s) => s.remediationSource)
   const selectedValidationAnswer = useOrbitStore((s) => s.selectedValidationAnswer)
   const validationSubmitted = useOrbitStore((s) => s.validationSubmitted)
+  const learningRoadmap = useOrbitStore((s) => s.learningRoadmap)
 
   const startScan = useOrbitStore((s) => s.startScan)
   const evaluatePaperScan = useOrbitStore((s) => s.evaluatePaperScan)
@@ -66,7 +69,7 @@ export function ScannerPanel() {
   const submitValidation = useOrbitStore((s) => s.submitValidation)
   const resetScanner = useOrbitStore((s) => s.resetScanner)
 
-  const [pickedTarget, setPickedTarget] = useState<ScanTarget>('chemistry')
+  const [pickedTarget, setPickedTarget] = useState<ScanTarget>('science')
   const [localPreview, setLocalPreview] = useState<string | null>(null)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [wrongFlash, setWrongFlash] = useState(false)
@@ -162,7 +165,9 @@ export function ScannerPanel() {
             <span className={`text-[10px] font-bold ${stepIndex >= idx ? 'text-white' : 'text-slate-500'}`}>
               {label}
             </span>
-            {idx < 2 ? <div className={`flex-1 h-px ${stepIndex > idx ? 'bg-[var(--accent)]' : 'bg-white/10'}`} /> : null}
+            {idx < 2 ? (
+              <div className={`flex-1 h-px ${stepIndex > idx ? 'bg-[var(--accent)]' : 'bg-white/10'}`} />
+            ) : null}
           </div>
         ))}
       </div>
@@ -185,7 +190,10 @@ export function ScannerPanel() {
                         : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
                     }`}
                   >
-                    <Icon className={`h-3.5 w-3.5 ${active ? 'text-[var(--accent2)]' : 'text-slate-400'}`} aria-hidden />
+                    <Icon
+                      className={`h-3.5 w-3.5 ${active ? 'text-[var(--accent2)]' : 'text-slate-400'}`}
+                      aria-hidden
+                    />
                     {t(labelKey)}
                   </button>
                 )
@@ -260,12 +268,17 @@ export function ScannerPanel() {
             />
           ) : (
             <div className="relative h-20 w-16 rounded-lg border-2 border-white/15 overflow-hidden shimmer">
-              <ScanLine className="h-6 w-6 text-[var(--accent2)] absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden />
+              <ScanLine
+                className="h-6 w-6 text-[var(--accent2)] absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+                aria-hidden
+              />
             </div>
           )}
           <div>
             <p className="text-sm font-bold text-white">Reading answer sheet…</p>
-            <p className="text-[11px] text-slate-400 mt-1">Coach mode · quality insights (not official marks)</p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Coach mode · quality insights (not official marks)
+            </p>
           </div>
           <Loader2 className="h-5 w-5 text-[var(--accent)] animate-spin" aria-hidden />
         </Card>
@@ -332,16 +345,8 @@ export function ScannerPanel() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-white/5 p-3 space-y-2">
-            <Eyebrow>Next steps (lifecycle plan seed)</Eyebrow>
-            <ol className="space-y-1.5 list-decimal list-inside">
-              {insight.nextSteps.map((item) => (
-                <li key={item} className="text-[11px] text-slate-300 leading-snug">
-                  {item}
-                </li>
-              ))}
-            </ol>
-          </div>
+          <PaperAspectMap aspects={insight.aspects ?? learningRoadmap?.aspects ?? []} />
+          <PaperRoadmapCard />
 
           {scanStep === 'evaluated' ? (
             <button

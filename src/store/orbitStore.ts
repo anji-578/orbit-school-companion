@@ -96,6 +96,12 @@ import {
   markAppNotificationRead,
 } from '../lib/notificationsApi'
 import { evaluatePaperCoach, fileToVisionPayload, getDemoInsight } from '../lib/paperCoach'
+import {
+  composeLearningRoadmap,
+  markRoadmapItemDone,
+  normalizeAspects,
+  type LearningRoadmap,
+} from '@/domain/paper-roadmap'
 import type {
   AttendanceRecord,
   BroadcastMessage,
@@ -207,6 +213,8 @@ interface OrbitState {
   remediationSource: 'live' | 'offline' | null
   selectedValidationAnswer: number | null
   validationSubmitted: boolean
+  /** 14-day plan built from paper aspects (AI eval → weakness → roadmap). */
+  learningRoadmap: LearningRoadmap | null
 
   selectedGanttDay: string
   selectedLifecycleSubject: string
@@ -318,6 +326,7 @@ interface OrbitState {
   setValidationAnswer: (idx: number | null) => void
   submitValidation: () => void
   resetScanner: () => void
+  completeRoadmapItem: (itemId: string) => void
 
   setGanttDay: (day: string) => void
   saveTimetable: (className: string, week: TimetableByDay) => Promise<boolean>
@@ -338,6 +347,20 @@ interface OrbitState {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function roadmapFromInsight(insight: PaperCoachInsight): LearningRoadmap {
+  const aspects =
+    insight.aspects && insight.aspects.length
+      ? insight.aspects
+      : normalizeAspects(null, insight.flaggedWeakness)
+  return composeLearningRoadmap({
+    subject: insight.subject,
+    focusWeakness: insight.flaggedWeakness,
+    aspects,
+    source: insight.source,
+    nowIso: new Date().toISOString(),
+  })
+}
 
 async function awardXpEvent(
   get: () => {
@@ -448,6 +471,7 @@ export const useOrbitStore = create<OrbitState>()(
       remediationSource: null,
       selectedValidationAnswer: null,
       validationSubmitted: false,
+      learningRoadmap: null,
 
       selectedGanttDay: currentDayCode(),
       selectedLifecycleSubject: 'chemLabSubject',
@@ -1283,6 +1307,7 @@ export const useOrbitStore = create<OrbitState>()(
           remediationMarkdown: '',
           validationSubmitted: false,
           selectedValidationAnswer: null,
+          learningRoadmap: null,
         })
         get().triggerToast('Demo data reset to starting state.')
       },
@@ -1331,6 +1356,7 @@ export const useOrbitStore = create<OrbitState>()(
           scanInsight: null,
           scanPreviewUrl: null,
           scanError: null,
+          learningRoadmap: null,
         })
         window.setTimeout(() => {
           set({
@@ -1338,6 +1364,7 @@ export const useOrbitStore = create<OrbitState>()(
             scanInsight: insight,
             scanConfidence: insight.confidence,
             scanModel: insight.model || 'Offline coach',
+            learningRoadmap: roadmapFromInsight(insight),
           })
         }, 900)
       },
@@ -1356,6 +1383,7 @@ export const useOrbitStore = create<OrbitState>()(
           scanInsight: null,
           scanError: null,
           scanPreviewUrl: null,
+          learningRoadmap: null,
         })
 
         try {
@@ -1369,11 +1397,12 @@ export const useOrbitStore = create<OrbitState>()(
             scanModel: insight.model || (insight.source === 'live' ? 'Gemini vision' : 'Offline coach'),
             scanError:
               insight.source === 'offline' ? 'Live vision unavailable — showing coach fallback.' : null,
+            learningRoadmap: roadmapFromInsight(insight),
           })
           get().triggerToast(
             insight.source === 'live'
-              ? 'Paper evaluated with AI vision coach.'
-              : 'Vision offline — demo coach insights shown.',
+              ? 'Paper evaluated — 14-day roadmap ready.'
+              : 'Offline coach — pilot roadmap from science template.',
           )
         } catch (err) {
           const insight = getDemoInsight(target)
@@ -1383,8 +1412,9 @@ export const useOrbitStore = create<OrbitState>()(
             scanConfidence: insight.confidence,
             scanModel: insight.model || 'Offline coach',
             scanError: err instanceof Error ? err.message : 'Could not read that photo.',
+            learningRoadmap: roadmapFromInsight(insight),
           })
-          get().triggerToast('Could not process photo — showing fallback coach tips.')
+          get().triggerToast('Could not process photo — showing fallback coach + roadmap.')
         }
       },
 
@@ -1395,6 +1425,7 @@ export const useOrbitStore = create<OrbitState>()(
           scanInsight: insight,
           scanConfidence: insight.confidence,
           scanModel: insight.model || 'Coach',
+          learningRoadmap: get().learningRoadmap ?? roadmapFromInsight(insight),
         })
       },
 
@@ -1444,7 +1475,19 @@ export const useOrbitStore = create<OrbitState>()(
           scanInsight: null,
           scanPreviewUrl: null,
           scanError: null,
+          learningRoadmap: null,
         })
+      },
+
+      completeRoadmapItem: (itemId) => {
+        const current = get().learningRoadmap
+        if (!current) return
+        const next = markRoadmapItemDone(current, itemId)
+        set({ learningRoadmap: next })
+        const item = next.items.find((i) => i.id === itemId)
+        if (item?.status === 'done') {
+          get().triggerToast(`Roadmap: “${item.title}” marked done`)
+        }
       },
 
       setGanttDay: (selectedGanttDay) => set({ selectedGanttDay }),
