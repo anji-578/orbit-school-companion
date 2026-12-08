@@ -46,7 +46,20 @@ async function handleOrbitApi(
   }
   try {
     const mod = await server.ssrLoadModule(file)
-    const handler = mod.default as (request: Request) => Promise<Response>
+    const exported = mod.default as
+      | ((request: Request) => Promise<Response>)
+      | { fetch?: (request: Request) => Promise<Response> }
+      | undefined
+    const handler =
+      typeof exported === 'function'
+        ? exported
+        : typeof exported?.fetch === 'function'
+          ? exported.fetch.bind(exported)
+          : null
+    if (!handler) {
+      next(new Error(`Orbit API ${urlPath} missing default fetch handler`))
+      return
+    }
     const method = req.method ?? 'GET'
     const body = method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? undefined : await readBody(req)
     const origin = `http://${req.headers.host ?? '127.0.0.1'}`

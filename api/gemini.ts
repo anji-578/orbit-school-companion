@@ -3,6 +3,7 @@ import { envFirst } from './_lib/env.js'
 import { corsHeaders } from './_lib/cors.js'
 import { matchFaq, routeAiRequest } from './_lib/aiRoute.js'
 import { getAdmin } from './_lib/supabaseAdmin.js'
+import { asWebHandler } from './_lib/webHandler.js'
 import {
   AI_FETCH_TIMEOUT_MS,
   AI_MAX_OUTPUT_TOKENS,
@@ -158,89 +159,96 @@ async function recordUsage(input: {
   )
 }
 
-export default async function handler(req: Request): Promise<Response> {
-  const cors = corsHeaders(req)
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: cors })
-  }
-
-  if (req.method !== 'POST') {
-    return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors })
-  }
-
-  const authed = await requireAuthedUser(req)
-  if (authed.ok === false) {
-    return Response.json({ error: authed.error }, { status: authed.status, headers: cors })
-  }
-
-  const limited = checkAiRateLimit(authed.userId)
-  if (limited.ok === false) {
-    return Response.json(
-      { error: 'Too many AI requests. Try again shortly.' },
-      { status: 429, headers: { ...cors, 'Retry-After': String(limited.retryAfterSec) } },
-    )
-  }
-
-  const key = getKey()
-  if (!key) {
-    return Response.json({ error: 'GEMINI_API_KEY not configured on server' }, { status: 500, headers: cors })
-  }
-
-  let body: {
-    prompt?: string
-    jsonMode?: boolean
-    imageBase64?: string
-    mimeType?: string
-    temperature?: number
-  }
+async function handler(req: Request): Promise<Response> {
   try {
-    body = (await req.json()) as typeof body
-  } catch {
-    return Response.json({ error: 'Invalid JSON body' }, { status: 400, headers: cors })
-  }
-
-  const prompt = (body.prompt || '').trim()
-  const promptErr = assertPromptSize(prompt)
-  if (promptErr) {
-    const status = promptErr === 'prompt is required' ? 400 : 413
-    return Response.json({ error: promptErr }, { status, headers: cors })
-  }
-
-  const jsonMode = Boolean(body.jsonMode)
-  const imageBase64 = (body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '').trim()
-  const mimeType = (body.mimeType || 'image/jpeg').trim()
-  const temperature = typeof body.temperature === 'number' ? body.temperature : undefined
-
-  const imageErr = assertImagePart(imageBase64, mimeType)
-  if (imageErr) {
-    return Response.json({ error: imageErr }, { status: 413, headers: cors })
-  }
-
-  const image = imageBase64 ? { mimeType, data: imageBase64 } : undefined
-  const requestId =
-    (req.headers.get('x-orbit-request-id') || '').trim().slice(0, 80) ||
-    `${authed.userId}:${prompt.slice(0, 48)}:${Math.floor(Date.now() / 60_000)}`
-  const routed = routeAiRequest({ prompt, hasImage: Boolean(image), jsonMode })
-  if (routed.lane === 'faq') {
-    const cached = matchFaq(prompt)
-    if (cached) {
-      await recordUsage({ userId: authed.userId, requestId, feature: 'faq', model: 'cache' })
-      return Response.json({ text: cached, model: 'cache', source: 'live' }, { headers: cors })
+    const cors = corsHeaders(req)
+    if (req.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors })
     }
-  }
 
-  const errors: string[] = []
-  for (const model of modelsToTry(routed.models)) {
-    const result = await generate(model, key, prompt, ORBIT_TUTOR_SYSTEM, jsonMode, image, temperature)
-    if (result.ok) {
-      await recordUsage({ userId: authed.userId, requestId, feature: routed.feature, model: result.model })
-      return Response.json({ text: result.text, model: result.model, source: 'live' }, { headers: cors })
+    if (req.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors })
     }
-    errors.push(`${model}: ${result.error}`)
-    if (result.status !== 404 && result.status !== 429 && result.status !== 503) {
-      return Response.json({ error: result.error }, { status: result.status, headers: cors })
-    }
-  }
 
-  return Response.json({ error: errors[0] || 'All Gemini models failed' }, { status: 502, headers: cors })
+    const authed = await requireAuthedUser(req)
+    if (authed.ok === false) {
+      return Response.json({ error: authed.error }, { status: authed.status, headers: cors })
+    }
+
+    const limited = checkAiRateLimit(authed.userId)
+    if (limited.ok === false) {
+      return Response.json(
+        { error: 'Too many AI requests. Try again shortly.' },
+        { status: 429, headers: { ...cors, 'Retry-After': String(limited.retryAfterSec) } },
+      )
+    }
+
+    const key = getKey()
+    if (!key) {
+      return Response.json({ error: 'GEMINI_API_KEY not configured on server' }, { status: 500, headers: cors })
+    }
+
+    let body: {
+      prompt?: string
+      jsonMode?: boolean
+      imageBase64?: string
+      mimeType?: string
+      temperature?: number
+    }
+    try {
+      body = (await req.json()) as typeof body
+    } catch {
+      return Response.json({ error: 'Invalid JSON body' }, { status: 400, headers: cors })
+    }
+
+    const prompt = (body.prompt || '').trim()
+    const promptErr = assertPromptSize(prompt)
+    if (promptErr) {
+      const status = promptErr === 'prompt is required' ? 400 : 413
+      return Response.json({ error: promptErr }, { status, headers: cors })
+    }
+
+    const jsonMode = Boolean(body.jsonMode)
+    const imageBase64 = (body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '').trim()
+    const mimeType = (body.mimeType || 'image/jpeg').trim()
+    const temperature = typeof body.temperature === 'number' ? body.temperature : undefined
+
+    const imageErr = assertImagePart(imageBase64, mimeType)
+    if (imageErr) {
+      return Response.json({ error: imageErr }, { status: 413, headers: cors })
+    }
+
+    const image = imageBase64 ? { mimeType, data: imageBase64 } : undefined
+    const requestId =
+      (req.headers.get('x-orbit-request-id') || '').trim().slice(0, 80) ||
+      `${authed.userId}:${prompt.slice(0, 48)}:${Math.floor(Date.now() / 60_000)}`
+    const routed = routeAiRequest({ prompt, hasImage: Boolean(image), jsonMode })
+    if (routed.lane === 'faq') {
+      const cached = matchFaq(prompt)
+      if (cached) {
+        await recordUsage({ userId: authed.userId, requestId, feature: 'faq', model: 'cache' })
+        return Response.json({ text: cached, model: 'cache', source: 'live' }, { headers: cors })
+      }
+    }
+
+    const errors: string[] = []
+    for (const model of modelsToTry(routed.models)) {
+      const result = await generate(model, key, prompt, ORBIT_TUTOR_SYSTEM, jsonMode, image, temperature)
+      if (result.ok) {
+        await recordUsage({ userId: authed.userId, requestId, feature: routed.feature, model: result.model })
+        return Response.json({ text: result.text, model: result.model, source: 'live' }, { headers: cors })
+      }
+      errors.push(`${model}: ${result.error}`)
+      if (result.status !== 404 && result.status !== 429 && result.status !== 503) {
+        return Response.json({ error: result.error }, { status: result.status, headers: cors })
+      }
+    }
+
+    return Response.json({ error: errors[0] || 'All Gemini models failed' }, { status: 502, headers: cors })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'AI handler failed'
+    return Response.json({ error: message }, { status: 500, headers: corsHeaders(req) })
+  }
 }
+
+export default asWebHandler(handler)
