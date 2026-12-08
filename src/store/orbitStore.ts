@@ -22,11 +22,7 @@ import {
 } from '../data/demo'
 import { computeStudyScore } from '../lib/studyScore'
 import { emptyGkProgress } from '../lib/gkQuiz'
-import {
-  deleteConfidentialDoc,
-  listConfidentialDocs,
-  uploadConfidentialDoc,
-} from '../lib/confidentialDocs'
+import { deleteConfidentialDoc, listConfidentialDocs, uploadConfidentialDoc } from '../lib/confidentialDocs'
 import { dispatchRemoteAlert, eventTypeFromNotification } from '../lib/alerts'
 import { resolveClassLinked } from '../lib/classLink'
 import {
@@ -53,7 +49,13 @@ import {
   fetchHiringApplications,
   scheduleHiringInterview,
 } from '../lib/opsSurfacesApi'
-import { currentDayCode, fetchTimetableByDay, getLocalTimetable, saveTimetableWeek, type TimetableByDay } from '../lib/timetableApi'
+import {
+  currentDayCode,
+  fetchTimetableByDay,
+  getLocalTimetable,
+  saveTimetableWeek,
+  type TimetableByDay,
+} from '../lib/timetableApi'
 import { withSample, timetableHasSlots } from '../lib/sampleData'
 import { fetchStaffDirectory } from '../lib/staffApi'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
@@ -61,14 +63,16 @@ import { demoFixturesEnabled } from '@/shared/config/env'
 import { demoLocalAward, fetchXpProjection, recordAndAwardXp } from '@/services/xp/award'
 import type { XpEventType } from '@/domain/xp/rules'
 import { loadSchoolOpsSnapshot } from '../lib/schoolOpsApi'
-import {
-  claimDemoLinks,
-  fetchAttendanceHistory,
-  fetchRosterWithTodayAttendance,
-} from '../lib/attendanceApi'
+import { claimDemoLinks, fetchAttendanceHistory, fetchRosterWithTodayAttendance } from '../lib/attendanceApi'
 import { startAttendanceQueueSync } from '../lib/attendanceQueue'
 import { fetchStudentGrades, saveStudentGrades } from '../lib/gradesApi'
-import { deleteSyllabusNoteFile, fetchSyllabusState, mergeCurriculum, saveSyllabusState, uploadSyllabusNoteFile } from '../lib/syllabusApi'
+import {
+  deleteSyllabusNoteFile,
+  fetchSyllabusState,
+  mergeCurriculum,
+  saveSyllabusState,
+  uploadSyllabusNoteFile,
+} from '../lib/syllabusApi'
 import { withSyllabusLearningLinks } from '../lib/syllabusLinks'
 import { friendlyError } from '../lib/errors'
 import { attendancePercent, homeworkPercent } from './orbitHelpers'
@@ -346,10 +350,7 @@ async function awardXpEvent(
     }
   }
   if (demoFixturesEnabled()) {
-    const next = demoLocalAward(
-      { totalXp: get().totalXp, unlockedBadges: get().unlockedBadges },
-      eventType,
-    )
+    const next = demoLocalAward({ totalXp: get().totalXp, unlockedBadges: get().unlockedBadges }, eventType)
     get().setGamificationProjection(next.totalXp, next.unlockedBadges)
   }
 }
@@ -491,7 +492,10 @@ export const useOrbitStore = create<OrbitState>()(
         const mine = remote
           .filter((row) => !user?.id || row.teacherProfileId === user.id)
           .map((row) =>
-            [row.className, row.section].filter(Boolean).join('-').replace(/\s*-\s*/g, '-'),
+            [row.className, row.section]
+              .filter(Boolean)
+              .join('-')
+              .replace(/\s*-\s*/g, '-'),
           )
           .filter(Boolean)
         const unique = [...new Set(mine.length ? mine : [...DEMO_TEACHER_CLASSES])]
@@ -707,25 +711,32 @@ export const useOrbitStore = create<OrbitState>()(
           linkedSection: linkedStudent?.section,
           ignoreTeacherFocus: role === 'student' || role === 'parent' || role === 'school',
         })
-        const [ops, roster, attendanceRecords, studentGrades, remoteSyllabus, timetableByDay, teachers, busRoutes, hiring] =
-          await Promise.all([
-            loadSchoolOpsSnapshot(linkedStudent?.id),
-            fetchRosterWithTodayAttendance({
-              activeClassOnly: role === 'teacher',
-              includeInactive: role === 'school',
-            }),
-            fetchAttendanceHistory(20, linkedStudent?.id),
-            // Teachers/school need the class roster grades; parents/students are scoped to the linked child.
-            fetchStudentGrades(
-              role === 'parent' || role === 'student' ? linkedStudent?.id : undefined,
-            ),
-            fetchSyllabusState(),
-            fetchTimetableByDay(timetableClass),
-            fetchStaffDirectory(),
-            fetchBusRoutes(),
-            role === 'teacher' || role === 'school' ? fetchHiringApplications() : Promise.resolve([]),
-            get().loadPaymentWorkspace(),
-          ])
+        const [
+          ops,
+          roster,
+          attendanceRecords,
+          studentGrades,
+          remoteSyllabus,
+          timetableByDay,
+          teachers,
+          busRoutes,
+          hiring,
+        ] = await Promise.all([
+          loadSchoolOpsSnapshot(linkedStudent?.id),
+          fetchRosterWithTodayAttendance({
+            activeClassOnly: role === 'teacher',
+            includeInactive: role === 'school',
+          }),
+          fetchAttendanceHistory(20, linkedStudent?.id),
+          // Teachers/school need the class roster grades; parents/students are scoped to the linked child.
+          fetchStudentGrades(role === 'parent' || role === 'student' ? linkedStudent?.id : undefined),
+          fetchSyllabusState(),
+          fetchTimetableByDay(timetableClass),
+          fetchStaffDirectory(),
+          fetchBusRoutes(),
+          role === 'teacher' || role === 'school' ? fetchHiringApplications() : Promise.resolve([]),
+          get().loadPaymentWorkspace(),
+        ])
         startAttendanceQueueSync((result) => {
           if (result.flushed > 0) {
             get().triggerToast(`Synced ${result.flushed} offline attendance mark(s).`)
@@ -753,28 +764,26 @@ export const useOrbitStore = create<OrbitState>()(
               ? timetableByDay
               : getLocalTimetable()
           const curriculumBase =
-            cloud && !(remoteSyllabus?.length)
+            cloud && !remoteSyllabus?.length
               ? initialCurriculum
               : s.curriculum.length
                 ? s.curriculum
                 : initialCurriculum
           const curriculum = withSyllabusLearningLinks(mergeCurriculum(remoteSyllabus, curriculumBase))
 
-          const usedSample = !cloud && (
-            !(ops.tasks?.length) ||
-            !(ops.leaves?.length) ||
-            !(ops.broadcasts?.length) ||
-            !(ops.calendarEvents?.length) ||
-            !roster.length ||
-            !attendanceRecords.length ||
-            !studentGrades.length ||
-            !teachers.length ||
-            !timetableHasSlots(timetableByDay)
-          )
+          const usedSample =
+            !cloud &&
+            (!ops.tasks?.length ||
+              !ops.leaves?.length ||
+              !ops.broadcasts?.length ||
+              !ops.calendarEvents?.length ||
+              !roster.length ||
+              !attendanceRecords.length ||
+              !studentGrades.length ||
+              !teachers.length ||
+              !timetableHasSlots(timetableByDay))
 
-          const nextFleet = busRoutes.length
-            ? busRowsToFleet(busRoutes)
-            : withSample([], initialFleet)
+          const nextFleet = busRoutes.length ? busRowsToFleet(busRoutes) : withSample([], initialFleet)
           const nextCandidates = hiring.length ? hiring : withSample([], initialCandidates)
           const primaryBus = busRoutes.find((b) => b.id === 'bus_14') || busRoutes[0]
 
@@ -1121,7 +1130,8 @@ export const useOrbitStore = create<OrbitState>()(
             accountName: 'Sunrise Public School',
             bankName: 'Demo Bank',
             ifsc: '',
-            instructions: 'Pay the exact outstanding amount via UPI, then submit the UTR here. ₹0 gateway fee.',
+            instructions:
+              'Pay the exact outstanding amount via UPI, then submit the UTR here. ₹0 gateway fee.',
           },
           broadcasts: initialBroadcasts,
           calendarEvents: initialCalendar,
@@ -1183,7 +1193,8 @@ export const useOrbitStore = create<OrbitState>()(
       },
       setListening: (isListening) => set({ isListening }),
       setSpeaking: (isSpeaking) => set({ isSpeaking }),
-      clearAiPanel: () => set({ aiResponse: '', quizMode: false, activeQuiz: null, quizScore: null, aiSource: null }),
+      clearAiPanel: () =>
+        set({ aiResponse: '', quizMode: false, activeQuiz: null, quizScore: null, aiSource: null }),
 
       startScan: (target) => {
         const insight = getDemoInsight(target)
@@ -1232,7 +1243,12 @@ export const useOrbitStore = create<OrbitState>()(
             scanInsight: insight,
             scanConfidence: insight.confidence,
             scanModel: insight.model || (insight.source === 'live' ? 'Gemini vision' : 'Offline coach'),
-            scanError: insight.source === 'offline' ? 'Live vision unavailable — showing coach fallback.' : null,
+            scanError:
+              insight.source === 'offline'
+                ? insight.error
+                  ? `Live vision unavailable — ${insight.error}`
+                  : 'Live vision unavailable — showing coach fallback.'
+                : null,
           })
           get().triggerToast(
             insight.source === 'live'
@@ -1340,69 +1356,73 @@ export const useOrbitStore = create<OrbitState>()(
 
       setGamificationProjection: (totalXp, unlockedBadges) => set({ totalXp, unlockedBadges }),
 
-      updateStudentProfile: (profile) => set((s) => ({
-        studentProfile: { ...s.studentProfile, ...profile }
-      })),
+      updateStudentProfile: (profile) =>
+        set((s) => ({
+          studentProfile: { ...s.studentProfile, ...profile },
+        })),
 
-      registerForCompetition: (competitionId) => set((s) => {
-        const exists = s.competitionEnrollments.some((e) => e.competitionId === competitionId)
-        if (exists) return s
-        const newEnrollment: CompetitionEnrollment = {
-          competitionId,
-          status: 'registered',
-          registeredAt: new Date().toISOString().slice(0, 10),
-        }
-        return {
-          competitionEnrollments: [...s.competitionEnrollments, newEnrollment]
-        }
-      }),
-
-      payForCompetition: (competitionId) => set((s) => {
-        const enrollments = s.competitionEnrollments.map((e) => {
-          if (e.competitionId !== competitionId) return e
-          return {
-            ...e,
-            status: 'paid' as const,
-            paidAt: new Date().toISOString().slice(0, 10),
+      registerForCompetition: (competitionId) =>
+        set((s) => {
+          const exists = s.competitionEnrollments.some((e) => e.competitionId === competitionId)
+          if (exists) return s
+          const newEnrollment: CompetitionEnrollment = {
+            competitionId,
+            status: 'registered',
+            registeredAt: new Date().toISOString().slice(0, 10),
           }
-        })
-        return { competitionEnrollments: enrollments }
-      }),
-
-      completeCompetition: (competitionId, rank) => set((s) => {
-        const comp = s.competitions.find((c) => c.id === competitionId)
-        if (!comp) return s
-        const enrollments = s.competitionEnrollments.map((e) => {
-          if (e.competitionId !== competitionId) return e
           return {
-            ...e,
-            status: 'result' as const,
-            participatedAt: new Date().toISOString().slice(0, 10),
-            rank,
-            totalParticipants: comp.participantCount,
-            resultPostedAt: new Date().toISOString().slice(0, 10),
+            competitionEnrollments: [...s.competitionEnrollments, newEnrollment],
           }
-        })
-        const newProfileComp = {
-          id: `comp_profile_${competitionId}`,
-          title: comp.title,
-          subtitle: comp.city,
-          date: comp.date,
-          meta: `Rank ${rank} / ${comp.participantCount}`,
-          sourceCompetitionId: competitionId,
-        }
-        const updatedProfile = {
-          ...s.studentProfile,
-          competitions: [
-            ...s.studentProfile.competitions.filter((c) => c.sourceCompetitionId !== competitionId),
-            newProfileComp,
-          ],
-        }
-        return {
-          competitionEnrollments: enrollments,
-          studentProfile: updatedProfile,
-        }
-      }),
+        }),
+
+      payForCompetition: (competitionId) =>
+        set((s) => {
+          const enrollments = s.competitionEnrollments.map((e) => {
+            if (e.competitionId !== competitionId) return e
+            return {
+              ...e,
+              status: 'paid' as const,
+              paidAt: new Date().toISOString().slice(0, 10),
+            }
+          })
+          return { competitionEnrollments: enrollments }
+        }),
+
+      completeCompetition: (competitionId, rank) =>
+        set((s) => {
+          const comp = s.competitions.find((c) => c.id === competitionId)
+          if (!comp) return s
+          const enrollments = s.competitionEnrollments.map((e) => {
+            if (e.competitionId !== competitionId) return e
+            return {
+              ...e,
+              status: 'result' as const,
+              participatedAt: new Date().toISOString().slice(0, 10),
+              rank,
+              totalParticipants: comp.participantCount,
+              resultPostedAt: new Date().toISOString().slice(0, 10),
+            }
+          })
+          const newProfileComp = {
+            id: `comp_profile_${competitionId}`,
+            title: comp.title,
+            subtitle: comp.city,
+            date: comp.date,
+            meta: `Rank ${rank} / ${comp.participantCount}`,
+            sourceCompetitionId: competitionId,
+          }
+          const updatedProfile = {
+            ...s.studentProfile,
+            competitions: [
+              ...s.studentProfile.competitions.filter((c) => c.sourceCompetitionId !== competitionId),
+              newProfileComp,
+            ],
+          }
+          return {
+            competitionEnrollments: enrollments,
+            studentProfile: updatedProfile,
+          }
+        }),
 
       recordGkRound: (level, score, total, passed) => {
         set((s) => {
@@ -1422,8 +1442,13 @@ export const useOrbitStore = create<OrbitState>()(
           }
         })
         const xpHint = passed ? 40 + Math.round((score / Math.max(total, 1)) * 40) : 15
-        const eventType =
-          !passed ? 'gk_attempt' : level === 'hard' ? 'gk_pass_hard' : level === 'medium' ? 'gk_pass_medium' : 'gk_pass_easy'
+        const eventType = !passed
+          ? 'gk_attempt'
+          : level === 'hard'
+            ? 'gk_pass_hard'
+            : level === 'medium'
+              ? 'gk_pass_medium'
+              : 'gk_pass_easy'
         void awardXpEvent(get, eventType, `gk-${level}`)
         get().triggerToast(`GK ${level}: ${score}/${total} · +${xpHint} XP`)
       },
@@ -1463,15 +1488,18 @@ export const useOrbitStore = create<OrbitState>()(
         return true
       },
 
-      startTask: (id) => set((s) => ({
-        tasks: s.tasks.map((t) => t.id === id ? { ...t, started: true } : t)
-      })),
+      startTask: (id) =>
+        set((s) => ({
+          tasks: s.tasks.map((t) => (t.id === id ? { ...t, started: true } : t)),
+        })),
     }),
     {
       name: 'orbit-school-v2',
       version: 3,
       migrate: (persisted: unknown) => {
-        const state = (persisted || {}) as { studentProfile?: { name?: string; grade?: string; school?: string } }
+        const state = (persisted || {}) as {
+          studentProfile?: { name?: string; grade?: string; school?: string }
+        }
         const profile = state.studentProfile
         // Drop stale offline Class 11-A demo grade so cloud roster can own identity.
         if (profile?.grade === 'Class 11-A') {

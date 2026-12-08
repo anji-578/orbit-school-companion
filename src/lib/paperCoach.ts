@@ -72,7 +72,11 @@ function fallbackInsight(target: ScanTarget): PaperCoachInsight {
 
 function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null {
   try {
-    const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '')
+    const cleaned = raw
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```\s*$/i, '')
     const parsed = JSON.parse(cleaned) as Partial<PaperCoachInsight>
     if (!parsed || typeof parsed.summary !== 'string') return null
     const workingWell = Array.isArray(parsed.workingWell)
@@ -104,11 +108,12 @@ function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null
         : 0
 
     return {
-      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : `${SUBJECT_LABEL[target]} answer sheet`,
+      title:
+        typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title
+          : `${SUBJECT_LABEL[target]} answer sheet`,
       subject:
-        typeof parsed.subject === 'string' && parsed.subject.trim()
-          ? parsed.subject
-          : SUBJECT_LABEL[target],
+        typeof parsed.subject === 'string' && parsed.subject.trim() ? parsed.subject : SUBJECT_LABEL[target],
       overallQuality,
       confidence,
       summary: parsed.summary.trim(),
@@ -136,10 +141,13 @@ function parseInsight(raw: string, target: ScanTarget): PaperCoachInsight | null
 }
 
 /** Compress image for vision API (edge body limits). */
-export async function fileToVisionPayload(file: File): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
+export async function fileToVisionPayload(
+  file: File,
+): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
   const previewUrl = URL.createObjectURL(file)
   const bitmap = await createImageBitmap(file)
-  const maxSide = 1400
+  // Keep payloads small so vision stays under serverless time limits.
+  const maxSide = 1024
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
   const w = Math.max(1, Math.round(bitmap.width * scale))
   const h = Math.max(1, Math.round(bitmap.height * scale))
@@ -155,7 +163,7 @@ export async function fileToVisionPayload(file: File): Promise<{ base64: string;
   bitmap.close()
 
   const mimeType = 'image/jpeg'
-  const dataUrl = canvas.toDataURL(mimeType, 0.72)
+  const dataUrl = canvas.toDataURL(mimeType, 0.62)
   const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
   return { base64, mimeType, previewUrl }
 }
@@ -174,11 +182,19 @@ export async function evaluatePaperCoach(
 
   const result = await askOrbitAiVision(prompt, COACH_SYSTEM, imageBase64, mimeType, true)
   if (result.source === 'offline' || !result.text) {
-    return { ...fallbackInsight(target), source: 'offline' }
+    return {
+      ...fallbackInsight(target),
+      source: 'offline',
+      error: result.error || 'Live vision unavailable',
+    }
   }
   const parsed = parseInsight(result.text, target)
   if (!parsed) {
-    return { ...fallbackInsight(target), source: 'offline' }
+    return {
+      ...fallbackInsight(target),
+      source: 'offline',
+      error: 'Vision returned a response we could not parse',
+    }
   }
   return {
     ...parsed,
