@@ -2,6 +2,9 @@ import webpush from 'web-push'
 import { env, envFirst } from './_lib/env.js'
 import { corsHeaders } from './_lib/cors.js'
 import { getAdmin, loadProfile, requireUser } from './_lib/supabaseAdmin.js'
+import { asWebHandler } from './_lib/webHandler.js'
+
+export const config = { runtime: 'nodejs' }
 
 const notifyHits = new Map<string, number[]>()
 
@@ -73,7 +76,7 @@ async function sendMsg91Sms(to: string, message: string) {
   return { status: 'sent' as const, providerId: text }
 }
 
-export default async function handler(req: Request) {
+async function handler(req: Request) {
   if (req.method === 'OPTIONS') return cors(req, new Response(null, { status: 204 }))
   if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405)
 
@@ -301,3 +304,5 @@ export default async function handler(req: Request) {
     },
   })
 }
+
+export default asWebHandler(handler)

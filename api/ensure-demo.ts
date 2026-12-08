@@ -1,6 +1,7 @@
 import { getAdmin } from './_lib/supabaseAdmin.js'
 import { demoEnsureAllowed } from './_lib/demoEnsure.js'
 import { corsHeaders } from './_lib/cors.js'
+import { asWebHandler } from './_lib/webHandler.js'
 
 export const config = { runtime: 'nodejs' }
 
@@ -66,7 +67,7 @@ async function findUserIdByEmail(
  * Ensures a documented demo account exists in Supabase Auth with the known password.
  * Only accepts exact DEMO_ACCOUNTS credentials — never arbitrary emails/passwords.
  */
-export default async function handler(req: Request) {
+async function handler(req: Request) {
   if (req.method === 'OPTIONS') return cors(req, new Response(null, { status: 204 }))
   if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405)
 
@@ -175,3 +176,5 @@ export default async function handler(req: Request) {
     return json(req, { error: message }, 500)
   }
 }
+
+export default asWebHandler(handler)
