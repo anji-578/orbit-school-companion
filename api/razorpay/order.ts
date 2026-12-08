@@ -1,6 +1,7 @@
 import { env, envFirst } from '../_lib/env.js'
 import { corsHeaders } from '../_lib/cors.js'
 import { getAdmin, loadProfile, requireUser } from '../_lib/supabaseAdmin.js'
+import { asWebHandler } from '../_lib/webHandler.js'
 
 export const config = { runtime: 'nodejs' }
 
@@ -14,7 +15,7 @@ function json(req: Request, data: unknown, status = 200) {
   return cors(req, new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }))
 }
 
-export default async function handler(req: Request) {
+async function handler(req: Request) {
   if (req.method === 'OPTIONS') return cors(req, new Response(null, { status: 204 }))
   if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405)
 
@@ -149,3 +150,5 @@ export default async function handler(req: Request) {
     feeItemIds: unpaid.map((f) => f.id),
   })
 }
+
+export default asWebHandler(handler)
