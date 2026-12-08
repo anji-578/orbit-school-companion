@@ -5,8 +5,14 @@ export const AI_IMAGE_MAX_B64_CHARS = 5_500_000
 export const AI_MAX_OUTPUT_TOKENS = 2048
 export const AI_RATE_WINDOW_MS = 10 * 60 * 1000
 export const AI_RATE_MAX = 20
+/** Text calls stay snappy; vision needs headroom (keep ≤ Vercel maxDuration / fallbacks). */
 export const AI_FETCH_TIMEOUT_MS = 25_000
+export const AI_VISION_TIMEOUT_MS = 28_000
 export const AI_MODEL_FALLBACK_MAX = 2
+
+export function isRetryableAiStatus(status: number): boolean {
+  return status === 404 || status === 429 || status === 503 || status === 504
+}
 
 export const AI_ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 

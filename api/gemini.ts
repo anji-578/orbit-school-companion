@@ -7,19 +7,50 @@ import { asWebHandler } from './_lib/webHandler.js'
 import {
   AI_FETCH_TIMEOUT_MS,
   AI_MAX_OUTPUT_TOKENS,
+  AI_VISION_TIMEOUT_MS,
   assertImagePart,
   assertPromptSize,
   checkAiRateLimit,
+  isRetryableAiStatus,
   modelsToTry,
 } from './_lib/aiGuards.js'
 
-export const config = { runtime: 'nodejs' }
+export const config = { runtime: 'nodejs', maxDuration: 60 }
 
 /** Server-owned tutor system — client cannot override. */
 const ORBIT_TUTOR_SYSTEM = `You are Orbit AI, a careful K-12 school tutor.
 Prefer uncertainty over guessing. Never invent marks, fees, attendance, or school policy.
 If the question is outside school subjects, say you can only help with academics.
 Keep answers concise and age-appropriate.`
+
+/** Server-owned paper-coach system for vision+JSON — client system is ignored. */
+const ORBIT_PAPER_COACH_SYSTEM = `You are Orbit AI, a patient school paper coach for Class 6–12 students in India.
+You receive a photo of a student answer sheet. There is NO official answer key.
+Coach mode only: judge answer quality, clarity, method, and likely misconceptions.
+Never invent exact marks out of 50 unless clearly written on the paper.
+If handwriting is unreadable, say so in summary and lower confidence.
+Respond with ONLY strict JSON matching this schema (no markdown fences):
+{
+  "title": string,
+  "subject": string,
+  "overallQuality": "strong" | "mixed" | "needs_work",
+  "confidence": number,
+  "summary": string,
+  "workingWell": string[],
+  "needsImprovement": string[],
+  "flaggedWeakness": string,
+  "nextSteps": string[],
+  "checkQuestion": string,
+  "checkOptions": string[],
+  "checkAnswerIndex": number,
+  "aspects": [
+    { "id": "concept"|"method"|"terminology"|"application"|"presentation"|"misconception", "score": number, "evidence": string }
+  ]
+}
+aspects: include all 6 ids; score 0–100; evidence = short quote of what you saw on the sheet.
+workingWell / needsImprovement / nextSteps: 2–4 short bullets each.
+checkOptions: exactly 4 options. checkAnswerIndex is 0-based.
+confidence: 0–100 integer. Prefer under-confident over overconfident.`
 
 function getKey() {
   // Server-only. Never fall back to VITE_ (client) key material.
@@ -74,6 +105,7 @@ async function generate(
   jsonMode: boolean,
   image?: ImagePart,
   temperature?: number,
+  timeoutMs = AI_FETCH_TIMEOUT_MS,
 ) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
@@ -95,7 +127,7 @@ async function generate(
         'Content-Type': 'application/json',
         'x-goog-api-key': key,
       },
-      signal: AbortSignal.timeout(AI_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts }],
@@ -231,15 +263,17 @@ async function handler(req: Request): Promise<Response> {
       }
     }
 
+    const system = image ? ORBIT_PAPER_COACH_SYSTEM : ORBIT_TUTOR_SYSTEM
+    const timeoutMs = image ? AI_VISION_TIMEOUT_MS : AI_FETCH_TIMEOUT_MS
     const errors: string[] = []
     for (const model of modelsToTry(routed.models)) {
-      const result = await generate(model, key, prompt, ORBIT_TUTOR_SYSTEM, jsonMode, image, temperature)
+      const result = await generate(model, key, prompt, system, jsonMode, image, temperature, timeoutMs)
       if (result.ok) {
         await recordUsage({ userId: authed.userId, requestId, feature: routed.feature, model: result.model })
         return Response.json({ text: result.text, model: result.model, source: 'live' }, { headers: cors })
       }
       errors.push(`${model}: ${result.error}`)
-      if (result.status !== 404 && result.status !== 429 && result.status !== 503) {
+      if (!isRetryableAiStatus(result.status)) {
         return Response.json({ error: result.error }, { status: result.status, headers: cors })
       }
     }

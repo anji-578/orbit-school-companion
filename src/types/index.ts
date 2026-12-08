@@ -36,6 +36,8 @@ export interface PaperCoachInsight {
   aspects?: PaperAspectScore[]
   model?: string
   source: 'live' | 'offline'
+  /** Present when source is offline because live vision/proxy failed. */
+  error?: string
 }
 
 export type LifecycleMetric = 'marks' | 'ranks'

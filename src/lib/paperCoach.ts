@@ -192,7 +192,8 @@ export async function fileToVisionPayload(
 ): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
   const previewUrl = URL.createObjectURL(file)
   const bitmap = await createImageBitmap(file)
-  const maxSide = 1400
+  // Keep payloads small so vision stays under serverless time limits.
+  const maxSide = 1024
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
   const w = Math.max(1, Math.round(bitmap.width * scale))
   const h = Math.max(1, Math.round(bitmap.height * scale))
@@ -208,7 +209,7 @@ export async function fileToVisionPayload(
   bitmap.close()
 
   const mimeType = 'image/jpeg'
-  const dataUrl = canvas.toDataURL(mimeType, 0.72)
+  const dataUrl = canvas.toDataURL(mimeType, 0.62)
   const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
   return { base64, mimeType, previewUrl }
 }
@@ -227,11 +228,19 @@ export async function evaluatePaperCoach(
 
   const result = await askOrbitAiVision(prompt, COACH_SYSTEM, imageBase64, mimeType, true)
   if (result.source === 'offline' || !result.text) {
-    return { ...fallbackInsight(target), source: 'offline' }
+    return {
+      ...fallbackInsight(target),
+      source: 'offline',
+      error: result.error || 'Live vision unavailable',
+    }
   }
   const parsed = parseInsight(result.text, target)
   if (!parsed) {
-    return { ...fallbackInsight(target), source: 'offline' }
+    return {
+      ...fallbackInsight(target),
+      source: 'offline',
+      error: 'Vision returned a response we could not parse',
+    }
   }
   return {
     ...parsed,

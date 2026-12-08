@@ -1396,7 +1396,11 @@ export const useOrbitStore = create<OrbitState>()(
             scanConfidence: insight.confidence,
             scanModel: insight.model || (insight.source === 'live' ? 'Gemini vision' : 'Offline coach'),
             scanError:
-              insight.source === 'offline' ? 'Live vision unavailable — showing coach fallback.' : null,
+              insight.source === 'offline'
+                ? insight.error
+                  ? `Live vision unavailable — ${insight.error}`
+                  : 'Live vision unavailable — showing coach fallback.'
+                : null,
             learningRoadmap: roadmapFromInsight(insight),
           })
           get().triggerToast(

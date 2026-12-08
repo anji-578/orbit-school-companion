@@ -6,6 +6,7 @@ import {
   checkAiRateLimit,
   demoEnsureDecision,
   isPublicSignupRole,
+  isRetryableAiStatus,
   modelsToTry,
   resetAiRateLimitForTests,
 } from './aiGuards'
@@ -35,6 +36,15 @@ describe('AI proxy guards', () => {
 
   it('caps model fallbacks', () => {
     expect(modelsToTry(['a', 'b', 'c', 'd'])).toEqual(['a', 'b'])
+  })
+
+  it('retries model timeouts and capacity errors', () => {
+    expect(isRetryableAiStatus(404)).toBe(true)
+    expect(isRetryableAiStatus(429)).toBe(true)
+    expect(isRetryableAiStatus(503)).toBe(true)
+    expect(isRetryableAiStatus(504)).toBe(true)
+    expect(isRetryableAiStatus(400)).toBe(false)
+    expect(isRetryableAiStatus(401)).toBe(false)
   })
 
   it('blocks public teacher/school self-signup roles', () => {
